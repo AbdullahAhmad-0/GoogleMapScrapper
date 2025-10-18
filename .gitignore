@@ -1,3 +1,4 @@
 # ignore python cache and virtualenv
 __pycache__/
 venv/
+output/
