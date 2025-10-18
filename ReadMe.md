@@ -26,7 +26,6 @@ GoogleMapScrapper/
 ├── config.py           # ⚙️ Configuration management
 ├── .env                # 🔧 Environment variables
 ├── requirements.txt    # 📦 Dependencies
-├── main_old.py         # 📋 Old monolithic version (backup)
 └── output/             # 📊 Generated CSV files
 ```
 
