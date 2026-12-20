@@ -45,15 +45,20 @@ class GoogleMapsParser:
             "linkedin": socials["linkedin"]
         }
     
+    INVALID_NAMES = {
+        "results", "search results", "all results", "sponsored", "filter", "filters", "menu", "directions", "share"
+    }
+
     def _extract_business_name(self, soup):
         """Extract business name from the detailed view structure."""
         try:
-            # Try multiple selectors for business name in detailed view
             selectors = [
-                "h1.DUwDvf.lfPIob",  # From your detailed view example
+                "h1.DUwDvf.lfPIob",
+                "h1.DUwDvf",
+                "div[role='main'] h1",
                 ".DUwDvf",
-                "h1",
-                ".qBF1Pd.fontHeadlineSmall",  # From listing view
+                ".qBF1Pd.fontHeadlineSmall",
+                ".qBF1Pd",
                 "[data-value='Name']",
                 ".x3AX1-LfntMc-header-title-title"
             ]
@@ -63,6 +68,13 @@ class GoogleMapsParser:
                 if element:
                     name = element.get_text(strip=True)
                     if name and name != "N/A" and len(name) > 1:
+                        lower_name = name.lower()
+                        if (
+                            lower_name in self.INVALID_NAMES
+                            or lower_name.startswith("results for")
+                            or lower_name.startswith("showing results")
+                        ):
+                            continue
                         return name
                         
         except Exception:
@@ -104,37 +116,41 @@ class GoogleMapsParser:
         return "N/A"
     
     def _extract_phone(self, soup):
-        """Extract phone number from the detailed view structure."""
+        """Extract phone number strictly from the detail panel's phone buttons (no whole-page regex fallback)."""
         try:
-            # Try phone button in detailed view
             phone_selectors = [
-                "button[data-item-id*='phone'] .Io6YTe",  # From detailed view
+                "button[data-item-id*='phone:tel:'] .Io6YTe",
+                "button[data-item-id*='phone'] .Io6YTe",
                 "button[data-item-id*='phone']",
-                "[aria-label*='Phone:']"
+                "button[data-tooltip*='phone'] .Io6YTe",
+                "button[data-tooltip*='phone']",
+                "a[href^='tel:']",
+                "[aria-label*='Phone:']",
+                "[aria-label*='phone:']",
+                "[aria-label*='Call:']",
+                "[data-item-id*='phone']"
             ]
             
             for selector in phone_selectors:
                 element = soup.select_one(selector)
                 if element:
+                    if element.name == "a" and element.get("href", "").startswith("tel:"):
+                        tel_val = element["href"].replace("tel:", "").strip()
+                        if tel_val:
+                            return tel_val
                     phone_text = element.get_text(strip=True)
-                    if phone_text and phone_text != "N/A":
+                    if phone_text and phone_text != "N/A" and len(phone_text) >= 5:
                         return phone_text
             
-            # Also try to find phone in aria-label
-            phone_buttons = soup.find_all("button", {"aria-label": True})
+            # Also try to find phone in aria-label of specific buttons/links
+            phone_buttons = soup.find_all(["button", "a"], {"aria-label": True})
             for button in phone_buttons:
                 aria_label = button.get("aria-label", "")
-                if "Phone:" in aria_label:
+                if "phone:" in aria_label.lower() or "call:" in aria_label.lower():
                     # Extract phone from aria-label
-                    phone = aria_label.replace("Phone:", "").strip()
-                    if phone:
-                        return phone
-            
-            # Extract from all text using regex as fallback
-            all_text = soup.get_text()
-            phone_match = re.search(r'(\+?\d[\d\-\s]{6,}\d)', all_text)
-            if phone_match:
-                return phone_match.group(1).strip()
+                    cleaned = re.sub(r'(?i)(phone|call):\s*', '', aria_label).strip()
+                    if cleaned and len(cleaned) >= 5:
+                        return cleaned
         except Exception:
             pass
         
@@ -183,9 +199,11 @@ class GoogleMapsParser:
         try:
             # Look for rating in detailed view
             rating_selectors = [
-                ".F7nice span[aria-hidden='true']",  # Rating number from detailed view
+                ".F7nice span[aria-hidden='true']",
                 ".skqShb .F7nice span",
-                "span[aria-label*='stars']"  # Rating with stars info
+                "span.MW4etd",
+                "span.ZkrAhe",
+                "span[aria-label*='stars']"
             ]
             
             for selector in rating_selectors:
@@ -217,9 +235,11 @@ class GoogleMapsParser:
         try:
             # Look for review count in detailed view
             review_selectors = [
-                "span[aria-label*='reviews']",  # From detailed view
+                "span[aria-label*='reviews']",
                 ".F7nice span[aria-label*='reviews']",
-                "button.GQjSyb span"  # Review button text
+                ".F7nice span:last-child",
+                "span.UY7F9",
+                "button.GQjSyb span"
             ]
             
             for selector in review_selectors:
@@ -302,65 +322,7 @@ class GoogleMapsParser:
             return value if value else "N/A"
         except Exception:
             return "N/A"
-    
-    def _extract_phone(self, soup):
-        """Extract phone number from HTML content."""
-        try:
-            # Try button with phone data attribute first
-            phone_button = soup.select_one("button[data-item-id='phone']")
-            if phone_button:
-                phone_text = phone_button.get_text(strip=True)
-                if phone_text and phone_text != "N/A":
-                    return phone_text
-            
-            # Extract from all text using regex
-            all_text = soup.get_text()
-            phone_match = re.search(r'(\+?\d[\d\-\s]{6,}\d)', all_text)
-            if phone_match:
-                return phone_match.group(1).strip()
-        except Exception:
-            pass
-        
-        return "N/A"
-    
-    def _extract_website(self, soup):
-        """Extract website URL from links."""
-        try:
-            links = soup.find_all("a", href=True)
-            for link in links:
-                href = link.get("href", "")
-                text = link.get_text(strip=True).lower()
-                
-                # Check for website link or external URL
-                if "website" in text or ("http" in href and "google.com/maps" not in href):
-                    return href
-        except Exception:
-            pass
-        
-        return "N/A"
-    
-    def _extract_rating(self, soup):
-        """Extract rating from star element."""
-        try:
-            star_element = soup.find("span", {"aria-label": re.compile(r"star")})
-            if star_element:
-                return star_element.get("aria-label", "N/A").strip()
-        except Exception:
-            pass
-        
-        return "N/A"
-    
-    def _extract_reviews_count(self, soup):
-        """Extract review count."""
-        try:
-            review_button = soup.find("button", string=re.compile(r"review", re.IGNORECASE))
-            if review_button:
-                return review_button.get_text(strip=True)
-        except Exception:
-            pass
-        
-        return "N/A"
-    
+
     def _extract_social_links(self, soup):
         """Extract social media links."""
         social_links = {
